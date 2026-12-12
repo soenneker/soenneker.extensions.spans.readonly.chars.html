@@ -1,7 +1,7 @@
 using System;
-using System.Buffers;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Soenneker.Extensions.Char;
 using Soenneker.Extensions.Spans.Readonly.Chars;
 
@@ -12,8 +12,6 @@ namespace Soenneker.Extensions.Spans.ReadOnly.Chars.Html;
 /// </summary>
 public static class ReadOnlySpanCharHtmlExtension
 {
-    private static readonly SearchValues<char> HtmlTagStartChars = SearchValues.Create("/!");
-
     /// <summary>
     /// Determines whether the specified character span appears to contain valid HTML-like content.
     /// </summary>
@@ -45,7 +43,7 @@ public static class ReadOnlySpanCharHtmlExtension
             char next = s[contentStart];
 
             // Accept: <a, </a, <!doctype, <!--
-            if (!next.IsAsciiWhiteSpace() && (next.IsAsciiLetter() || HtmlTagStartChars.Contains(next)))
+            if (next.IsAsciiLetter() || next is '/' or '!')
                 return true;
 
             searchFrom = contentStart;
@@ -80,13 +78,10 @@ public static class ReadOnlySpanCharHtmlExtension
                 return false;
 
             i += lt + 1;
-            if ((uint)i >= (uint)html.Length)
+            if (len > html.Length - i)
                 return false;
 
             if (html[i] == '/')
-                continue;
-
-            if ((uint)(i + len) > (uint)html.Length)
                 continue;
 
             var candidate = html.Slice(i, len);
@@ -94,8 +89,7 @@ public static class ReadOnlySpanCharHtmlExtension
             bool match;
             if (tagAscii)
             {
-                // only run ASCII path if candidate is ASCII too
-                match = candidate.IsAscii() && candidate.EqualsAsciiIgnoreCase_AssumeAscii(tagName);
+                match = Ascii.EqualsIgnoreCase(candidate, tagName);
             }
             else
             {

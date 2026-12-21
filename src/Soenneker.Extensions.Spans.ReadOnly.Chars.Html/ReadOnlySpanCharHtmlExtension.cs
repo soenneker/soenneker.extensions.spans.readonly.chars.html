@@ -3,7 +3,6 @@ using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Soenneker.Extensions.Char;
-using Soenneker.Extensions.Spans.Readonly.Chars;
 
 namespace Soenneker.Extensions.Spans.ReadOnly.Chars.Html;
 
@@ -23,15 +22,21 @@ public static class ReadOnlySpanCharHtmlExtension
     [Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool LooksLikeHtml(this ReadOnlySpan<char> s)
     {
+        if (s.Length < 3)
+            return false;
+
+        if (s[0] == '<' && (char.IsAsciiLetter(s[1]) || s[1] is '/' or '!'))
+            return s[^1] == '>' || s[2..].Contains('>');
+
         int lastClosingBracket = s.LastIndexOf('>');
         if (lastClosingBracket < 0)
             return false;
 
         var searchFrom = 0;
 
-        while (searchFrom < s.Length)
+        while (searchFrom < lastClosingBracket)
         {
-            int relativeLt = s[searchFrom..].IndexOf('<');
+            int relativeLt = s[searchFrom..lastClosingBracket].IndexOf('<');
             if (relativeLt < 0)
                 return false;
 
@@ -64,22 +69,37 @@ public static class ReadOnlySpanCharHtmlExtension
     [Pure]
     public static bool ContainsOpenTag(this ReadOnlySpan<char> html, ReadOnlySpan<char> tagName)
     {
-        if (tagName.IsEmpty || html.IsEmpty)
+        if (tagName.IsEmpty || tagName.Length >= html.Length)
             return false;
 
-        bool tagAscii = tagName.IsAscii();
+        bool tagAscii = Ascii.IsValid(tagName);
         int len = tagName.Length;
 
         int i = 0;
 
-        // Skip long stretches of unrelated tags when the first tag cannot match.
-        if (tagAscii && len >= 3 && html.Length >= 128 && (html[1] | 0x20) != (tagName[0] | 0x20))
+        if (tagAscii && html.Length >= 128)
         {
+            if (html[0] == '<' && (html[1] | 0x20) == (tagName[0] | 0x20) && html[1] != '/' &&
+                Ascii.EqualsIgnoreCase(html.Slice(1, len), tagName) &&
+                IsBoundary(html, len + 1))
+                return true;
+
             int first = html.IndexOf(tagName, StringComparison.OrdinalIgnoreCase);
             if (first < 0)
                 return false;
 
-            i = Math.Max(0, first - 1);
+            if (first > 0 && html[first - 1] == '<')
+                i = first - 1;
+            else if (len <= 64)
+            {
+                // A tag name in text or an attribute is common. Search for the opening delimiter too.
+                i = IndexOfTagPrefix(html[first..], tagName);
+                if (i < 0)
+                    return false;
+                i += first;
+            }
+            else
+                i = first;
         }
 
         while (true)
@@ -110,14 +130,21 @@ public static class ReadOnlySpanCharHtmlExtension
             if (!match)
                 continue;
 
-            int end = i + len;
-            if (end == html.Length)
-                return true;
-
-            char boundary = html[end];
-            if (boundary is '>' or '/' or ' ' or '\t' or '\r' or '\n')
+            if (IsBoundary(html, i + len))
                 return true;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsBoundary(ReadOnlySpan<char> html, int end) =>
+        end == html.Length || html[end] is '>' or '/' or ' ' or '\t' or '\r' or '\n';
+
+    private static int IndexOfTagPrefix(ReadOnlySpan<char> html, ReadOnlySpan<char> tagName)
+    {
+        Span<char> prefix = stackalloc char[65];
+        prefix[0] = '<';
+        tagName.CopyTo(prefix[1..]);
+        return html.IndexOf(prefix[..(tagName.Length + 1)], StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -71,9 +71,20 @@ public static class ReadOnlySpanCharHtmlExtension
         int len = tagName.Length;
 
         int i = 0;
+
+        // Skip long stretches of unrelated tags when the first tag cannot match.
+        if (tagAscii && len >= 3 && html.Length >= 128 && (html[1] | 0x20) != (tagName[0] | 0x20))
+        {
+            int first = html.IndexOf(tagName, StringComparison.OrdinalIgnoreCase);
+            if (first < 0)
+                return false;
+
+            i = Math.Max(0, first - 1);
+        }
+
         while (true)
         {
-            int lt = html.Slice(i).IndexOf('<');
+            int lt = i < html.Length && html[i] == '<' ? 0 : html[i..].IndexOf('<');
             if (lt < 0)
                 return false;
 
